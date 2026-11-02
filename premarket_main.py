@@ -1255,6 +1255,20 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
     # 7.6 三重警告檢查
     _triple = _check_triple_warning(breadth_status, market_env, actions)
 
+    # 7.5.1 持倉與 ROTATE 兩端的基本面快照：質化分析的 ROTATE 賣出端只有動能差，
+    # 沒有基本面時 LLM 會把業務品質/估值打成 0（例：2026-11-02 MSFT 22 分）
+    candidate_fund_syms = set(positions) | {
+        a.get(k) for a in actions if a["action"] == "ROTATE" for k in ("sell_symbol", "buy_symbol")
+    }
+    candidate_fund_syms.discard(None)
+    candidate_fundamentals = {
+        s: fundamental_screen_fundamentals[s]
+        for s in candidate_fund_syms if s in fundamental_screen_fundamentals
+    }
+    missing_fund_syms = sorted(candidate_fund_syms - set(candidate_fundamentals))
+    if missing_fund_syms:
+        candidate_fundamentals.update(get_fundamentals_batch(missing_fund_syms))
+
     # 7.5 儲存 actions
     actions_output = {
         "date": str(date.today()),
@@ -1295,6 +1309,7 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
         "value_actions": value_actions,
         "fundamental_screen_candidates": fundamental_screen_candidates,
         "fundamental_screen_total_passed": len(fundamental_screen_all_candidates),
+        "candidate_fundamentals": candidate_fundamentals,
         "value_pool_snapshot": value_pool_snapshot,
     }
 

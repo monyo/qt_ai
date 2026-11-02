@@ -29,6 +29,31 @@ class QualitativeCommandTests(unittest.TestCase):
         self.assertEqual(len(by_symbol["BOTH"]["triggers"]), 2)
         self.assertEqual(by_symbol["FUND"]["strategy_type"], "Fundamental Screen")
 
+    def test_rotate_sell_side_gets_hold_metrics_and_fundamentals(self):
+        candidates = collect_qualitative_candidates({
+            "actions": [
+                {"action": "HOLD", "symbol": "MSFT", "current_price": 530, "pnl_pct": 17.4,
+                 "momentum": -0.5, "alpha_1y": 5.0},
+                {"action": "ROTATE", "sell_symbol": "MSFT", "sell_price": 530, "sell_momentum": -0.5,
+                 "sell_pnl_pct": 17.4, "sell_holding_days": 124, "buy_symbol": "STX",
+                 "buy_price": 644, "buy_momentum": 56.1, "buy_alpha_1y": 141},
+            ],
+            "candidate_fundamentals": {
+                "MSFT": {"forward_pe": 28, "revenue_growth": 0.19, "fetched_date": "2026-11-01"},
+            },
+        })
+
+        by_symbol = {item["symbol"]: item for item in candidates}
+        msft, stx = by_symbol["MSFT"]["metrics"], by_symbol["STX"]["metrics"]
+        self.assertEqual(msft["forward_pe"], 28)
+        self.assertEqual(msft["revenue_growth"], 0.19)
+        self.assertEqual(msft["pnl_pct"], 17.4)
+        self.assertEqual(msft["holding_days"], 124)
+        self.assertTrue(msft["held"])
+        self.assertNotIn("fetched_date", msft)
+        self.assertEqual(stx["momentum"], 56.1)
+        self.assertEqual(stx["current_price"], 644)
+
     def test_explicit_caller_model_is_passed_to_child(self):
         command = _build_hermes_command(
             "research",

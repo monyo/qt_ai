@@ -51,8 +51,21 @@ def collect_qualitative_candidates(actions_data):
         if action.get("action") == "ROTATE":
             sell = action.get("sell_symbol")
             buy = action.get("buy_symbol")
-            add(buy, "ROTATE 換入", "ROTATE", action)
-            add(sell, "ROTATE 賣出", "ROTATE", action)
+            # ROTATE action 的欄位帶 sell_/buy_ 前綴，拆回各自標的的指標
+            add(buy, "ROTATE 換入", "ROTATE", {
+                "current_price": action.get("buy_price"), "momentum": action.get("buy_momentum"),
+                "alpha_1y": action.get("buy_alpha_1y"), "alpha_3y": action.get("buy_alpha_3y"),
+                "sector": action.get("buy_sector"), "reason": action.get("reason"),
+            })
+            add(sell, "ROTATE 賣出", "ROTATE", {
+                "current_price": action.get("sell_price"), "momentum": action.get("sell_momentum"),
+                "sector": action.get("sell_sector"), "reason": action.get("reason"),
+            })
+            if sell:
+                candidates[sell]["metrics"].update({
+                    key: action[f"sell_{key}"] for key in ("pnl_pct", "holding_days")
+                    if action.get(f"sell_{key}") is not None
+                })
             if buy:
                 candidates[buy]["metrics"]["rotate_from"] = sell
             if sell:
@@ -75,6 +88,21 @@ def collect_qualitative_candidates(actions_data):
     for candidate in actions_data.get("fundamental_screen_candidates", []):
         symbol = candidate.get("symbol")
         add(symbol, "S&P 500 獨立基本面/估值初篩", "Fundamental Screen", candidate)
+
+    # 持倉（HOLD）的 P&L / 動能 / 1Y alpha 與基本面快照補進既有候選，只補缺漏不覆蓋
+    holds = {a.get("symbol"): a for a in actions if a.get("action") == "HOLD"}
+    fundamentals = actions_data.get("candidate_fundamentals") or {}
+    for symbol, item in candidates.items():
+        metrics = item["metrics"]
+        hold = holds.get(symbol)
+        if hold:
+            metrics.setdefault("held", True)
+            for key in ("current_price", "momentum", "alpha_1y", "pnl_pct", "avg_price", "sector"):
+                if hold.get(key) is not None:
+                    metrics.setdefault(key, hold[key])
+        for key, value in (fundamentals.get(symbol) or {}).items():
+            if key != "fetched_date" and value is not None:
+                metrics.setdefault(key, value)
 
     return list(candidates.values())
 
