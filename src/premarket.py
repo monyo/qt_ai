@@ -15,7 +15,7 @@ MAX_PYRAMID = 5       # 最大批次數（同回測最佳參數）
 MAX_PYRAMID_SHOW = 3  # 每日最多顯示的金字塔加碼建議數
 
 
-def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_ranks=None, alpha_1y_map=None, trend_state_map=None, alpha_3y_map=None, market_regime="BULL", vix=20.0, volumes=None, vol_map=None):
+def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_ranks=None, alpha_1y_map=None, trend_state_map=None, alpha_3y_map=None, market_regime="BULL", vix=20.0, volumes=None, vol_map=None, blocked_buy_symbols=None):
     """盤前決策引擎（動能策略 + 三層出場 + 趨勢狀態 + 市場體制）
 
     Args:
@@ -28,6 +28,8 @@ def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_rank
         alpha_3y_map: {symbol: alpha_3y} 3 年超額報酬（vs SPY）
         market_regime: "BULL" 或 "BEAR"（SPY vs MA200）
                        BEAR 時停止產出 ADD / ROTATE，只做 HOLD / EXIT
+        blocked_buy_symbols: 不得作為動能 ADD / ROTATE 換入的標的（Winner Cycle 觀察名單：
+                       出場後只能經「低點反彈 +10%」回補路徑買回，避免剛停損隔天又被動能清單推薦）
 
     Returns:
         actions: list of action dicts
@@ -42,6 +44,7 @@ def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_rank
         trend_state_map = {}
     if alpha_3y_map is None:
         alpha_3y_map = {}
+    blocked_buy_symbols = set(blocked_buy_symbols or ())
 
     actions = []
     action_id = 0
@@ -248,6 +251,7 @@ def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_rank
             if m.get("momentum", 0) > 0
             and m["symbol"] not in positions
             and m["symbol"] not in exit_symbols
+            and m["symbol"] not in blocked_buy_symbols
         ]
 
         alpha_good = [m for m in buy_candidates if _alpha_qualifies(m["symbol"])]
@@ -350,6 +354,8 @@ def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_rank
                 reason += f" ⚠️ 1年落後大盤 {alpha_1y:.0f}%"
 
             trend_info = trend_state_map.get(symbol, {})
+            if trend_info and trend_info.get("state") == "轉弱":
+                reason += f" ⚠️ 倒V警告（距20日高點 {trend_info.get('from_high_pct', 0):.0f}%）"
             actions.append({
                 "id": action_id,
                 "action": "ADD",
@@ -469,6 +475,7 @@ def generate_actions(portfolio, current_prices, ma200_prices=None, momentum_rank
         if m.get("momentum", 0) > 0
         and m["symbol"] not in positions
         and m["symbol"] not in exit_symbols
+        and m["symbol"] not in blocked_buy_symbols
         and _alpha_qualifies(m["symbol"])
     ]
 

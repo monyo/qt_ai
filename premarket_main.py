@@ -782,9 +782,11 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
     print(f"正在計算 {len(alpha_3y_symbols)} 檔標的的 3 年超額報酬（ADD 候選 + 持倉）...")
     alpha_3y_map = calculate_alpha_3y_batch(alpha_3y_symbols)
 
-    # 4.8 計算持倉趨勢狀態（V轉/倒V/盤整）
-    print(f"正在計算 {len(held_symbols)} 檔持倉的趨勢狀態...")
-    trend_state_map = calculate_trend_state_batch(held_symbols)
+    # 4.8 計算持倉 + ADD 候選的趨勢狀態（V轉/倒V/盤整）
+    # ADD 候選也要算，否則 ADD 清單的趨勢一律預設「盤整」，崩跌中的標的看不出轉弱
+    trend_symbols = list(dict.fromkeys(held_symbols + add_candidates))
+    print(f"正在計算 {len(trend_symbols)} 檔持倉與 ADD 候選的趨勢狀態...")
+    trend_state_map = calculate_trend_state_batch(trend_symbols)
 
     # 4.9 波浪偵測掃描（量縮量增突破，需下載全市場量能，首次較慢）
     print("正在執行波浪偵測掃描（量縮量增突破）...")
@@ -848,7 +850,8 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
 
     # 5. 產出 actions（使用動能排名 + 三層出場 + 趨勢狀態 + 市場體制）
     actions = generate_actions(portfolio, current_prices, ma200_prices, momentum_ranks, alpha_1y_map, trend_state_map, alpha_3y_map, market_regime=regime["regime"],
-                               vix=market_env.get("vix_level", 20.0), volumes=held_volumes, vol_map=vol_map)
+                               vix=market_env.get("vix_level", 20.0), volumes=held_volumes, vol_map=vol_map,
+                               blocked_buy_symbols=set(wc_watch))
 
     # 5.1 儲存停損確認狀態（stop_pending_since / stop_confirmed_since 已寫入 portfolio tranches）
     has_stop_state = any(

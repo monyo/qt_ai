@@ -109,6 +109,25 @@ class QualitativeCommandTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertIn("JSON 格式錯誤 line=1", output.getvalue())
 
+    def test_generation_splits_packets_into_batches_and_merges(self):
+        symbols = [f"S{i:02d}" for i in range(10)]
+        actions = {"date": "2026-11-09", "actions": [{"symbol": s, "rsi": 80} for s in symbols]}
+
+        def fake_run(command, **_kwargs):
+            prompt = command[command.index("-q") + 1]
+            batch = [s for s in symbols if f'"symbol": "{s}"' in prompt]
+            analyses = [{
+                "symbol": s, "quant_action_override": "confirm", "final_recommendation": "ok",
+                "core_thesis": "t", "counter_case": "c", "evidence": [], "invalidation_conditions": [],
+            } for s in batch]
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"analyses": analyses}), stderr="")
+
+        with patch("src.qualitative.subprocess.run", side_effect=fake_run) as run, redirect_stdout(StringIO()):
+            result = generate_qualitative_data(actions)
+
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual([a["symbol"] for a in result["analyses"]], symbols)
+
     def test_generation_rejects_document_class_in_evidence_type(self):
         actions = {
             "date": "2026-09-29",

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 from dotenv import load_dotenv
 
@@ -10,6 +11,8 @@ load_dotenv()
 
 _VERDICTS = ("✅ 積極建議", "🟡 可考慮", "⚠️ 等待", "❌ 不建議")
 _OVERRIDES = ("upgrade", "confirm", "confirm_but_wait", "downgrade", "reject", "hold_sell")
+# 單次 Hermes 呼叫超過 ~25 檔時輸出會被截斷（缺漏標的 → fail-closed），故分批平行研究
+_BATCH_SIZE = 8
 
 
 def collect_qualitative_candidates(actions_data):
@@ -170,12 +173,8 @@ def _build_hermes_command(prompt, env=None):
     return command
 
 
-def generate_qualitative_data(actions_data):
-    """透過 Hermes 目前設定的模型產生研究分析，不直接呼叫第二個模型 API。"""
-    packets = _build_research_packets(actions_data)
-    if not packets:
-        return None
-
+def _research_batch(packets, date):
+    """單批 Hermes 研究；回傳 {symbol: analysis}，失敗或缺漏標的回傳 None。"""
     prompt = f"""
 你是嚴謹的股票投資研究員。請對每個 research packet 做完整研究，不得漏任何標的。
 VALUE_ADD 是獨立價值研究，優先檢查「低估但動能尚未反應」的可能性；不要因為動能為負就否定，也不要因為 PE/PEG 低就直接推薦。
@@ -204,14 +203,10 @@ quant_action_override, final_recommendation。
 research packets:
 {json.dumps(packets, ensure_ascii=False)}
 
-嚴格只輸出 JSON：{{"date":"{actions_data.get('date')}","analyses":[...]}}
+嚴格只輸出 JSON：{{"date":"{date}","analyses":[...]}}
 """
     try:
         command = _build_hermes_command(prompt)
-        provider = os.environ.get("QT_QUALITATIVE_PROVIDER", "").strip()
-        model = os.environ.get("QT_QUALITATIVE_MODEL", "").strip()
-        route = f"{provider or 'Hermes profile default'}{('/' + model) if model else ''}"
-        print(f"質化子程序模型路由：{route}")
         result = subprocess.run(
             command,
             # 逐檔 web evidence 研究可能超過一般單次 CLI timeout；
@@ -235,6 +230,31 @@ research packets:
                 f"extra={sorted(set(by_symbol) - expected_symbols)}"
             )
             return None
+        return by_symbol
+    except Exception as exc:
+        print(f"⚠ 自動質化分析失敗：{str(exc)[:120]}")
+        return None
+
+
+def generate_qualitative_data(actions_data):
+    """透過 Hermes 目前設定的模型產生研究分析，不直接呼叫第二個模型 API。"""
+    packets = _build_research_packets(actions_data)
+    if not packets:
+        return None
+
+    provider = os.environ.get("QT_QUALITATIVE_PROVIDER", "").strip()
+    model = os.environ.get("QT_QUALITATIVE_MODEL", "").strip()
+    route = f"{provider or 'Hermes profile default'}{('/' + model) if model else ''}"
+    batches = [packets[i:i + _BATCH_SIZE] for i in range(0, len(packets), _BATCH_SIZE)]
+    print(f"質化子程序模型路由：{route}（{len(packets)} 檔分 {len(batches)} 批）")
+    with ThreadPoolExecutor(len(batches)) as pool:
+        results = list(pool.map(lambda b: _research_batch(b, actions_data.get("date")), batches))
+    if any(r is None for r in results):
+        return None
+    by_symbol = {sym: item for r in results for sym, item in r.items()}
+    data = {}
+
+    try:
         for item in by_symbol.values():
             try:
                 raw_score = item.get("score")
