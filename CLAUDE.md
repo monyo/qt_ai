@@ -147,6 +147,7 @@ Quantitative stock scanning + position management system. Combines technical ana
 - **停損單更新提醒**（`_get_stop_update_reminders` in `premarket_main.py`）：
   - 每日盤前計算各持倉批次的追蹤停損價（高點 × trailing%）vs 固定停損價（成本 × fixed%）
   - 追蹤停損 > 固定停損時，在 HOLD 區段後顯示「📌 停損單需更新」，列出需調整的 Firstrade 掛單價格
+  - **VIX 展寬同步**（2026-11-26）：VIX ≥25 時掛單價與 `check_all_exit_conditions` 一樣展寬（×1.5 / ≥35 ×2.0），全部持倉列出並附「平常」價位；避免掛單比系統出場判斷更緊，在恐慌盤中被跳空洗出場
   - Firstrade 每個標的只能掛一張停損單：**從最緊批次（批3）開始掛，只掛該批股數**；觸發後手動改掛批2，再改批1。批次越新、入場越貴 → 停損越緊 → 應越早觸發。保護期不影響停損單設置。
 - **今日待辦清單**：盤前報告末尾以框線顯示優先順序摘要
   - 🔴 EXIT（立即執行）→ 📌 停損單更新 → 🔄 ROTATE → 🟢 ADD

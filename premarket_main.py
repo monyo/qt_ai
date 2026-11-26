@@ -156,23 +156,31 @@ def run_init():
     print(f"已儲存至 data/portfolio.json")
 
 
-def _get_stop_update_reminders(portfolio, current_prices, vol_map=None):
+def _get_stop_update_reminders(portfolio, current_prices, vol_map=None, vix=20.0):
     """找出需要更新 Firstrade 停損單的持倉批次。
 
     每個批次的有效停損 = max(固定停損, 追蹤停損)
     - 固定停損 = 批次成本價 × (1 - fixed_pct)  [波動率分層調整]
     - 追蹤停損 = 批次最高點 × (1 - trailing_pct)
 
-    觸發條件：標的中至少有一個批次的追蹤停損 > 固定停損。
+    觸發條件：標的中至少有一個批次的追蹤停損 > 固定停損；VIX 展寬啟用時
+    所有持倉都要依展寬後價位重掛，全部列出。
+
+    VIX 展寬與 check_all_exit_conditions 一致（固定/追蹤距離 × 倍數，
+    各自有上限），避免掛單價比系統出場判斷更緊、在恐慌盤中被洗出場。
+    base_stop 保留未展寬的價位供對照。
     多批次標的：觸發後輸出全部批次，從最緊（批N）到最寬（批1），
     讓使用者知道 Firstrade 要依序掛哪個價格（越緊的越先觸發）。
 
     Returns:
         list of dict: symbol, tranche_n, shares, entry_price, high_price,
                       fixed_stop, trailing_stop, effective_stop,
-                      trailing_pct, tightened, use_fixed, vol_tier
+                      trailing_pct, tightened, use_fixed, vol_tier,
+                      base_stop, vix_mult
     """
-    from src.risk import TRANCHE_PARAMS, vol_adjusted_stops
+    from src.risk import (FIXED_WIDEN_MAX, TRANCHE_PARAMS, VIX_WIDEN_MAX,
+                          _vix_multiplier, vol_adjusted_stops)
+    vix_mult = _vix_multiplier(vix or 20.0)
     reminders = []
     positions = portfolio.get("positions", {})
 
@@ -209,7 +217,9 @@ def _get_stop_update_reminders(portfolio, current_prices, vol_map=None):
             base_fixed_dist, base_trail_dist = vol_adjusted_stops(stop_type, sym_vol)
             eff_trailing  = t.get("trailing_pct", base_trail_dist)
 
-            fixed_stop     = entry_price * (1 - base_fixed_dist)
+            base_stop      = max(entry_price * (1 - base_fixed_dist), high_price * (1 - eff_trailing))
+            fixed_stop     = entry_price * (1 - min(base_fixed_dist * vix_mult, FIXED_WIDEN_MAX))
+            eff_trailing   = min(eff_trailing * vix_mult, VIX_WIDEN_MAX)
             trailing_stop  = high_price  * (1 - eff_trailing)
             effective_stop = max(fixed_stop, trailing_stop)
             use_fixed      = fixed_stop >= trailing_stop
@@ -236,6 +246,8 @@ def _get_stop_update_reminders(portfolio, current_prices, vol_map=None):
                 "fixed_stop":     fixed_stop,
                 "trailing_stop":  trailing_stop,
                 "effective_stop": effective_stop,
+                "base_stop":      base_stop,
+                "vix_mult":       vix_mult,
                 "trailing_pct":   eff_trailing * 100,
                 "tightened":      tightened,
                 "use_fixed":      use_fixed,
@@ -243,7 +255,7 @@ def _get_stop_update_reminders(portfolio, current_prices, vol_map=None):
                 "vol":            sym_vol,
             })
 
-        if not any_trailing_above_fixed:
+        if not any_trailing_above_fixed and vix_mult == 1.0:
             continue  # 此標的無任何批次需要更新
 
         # 多批次：從最緊（批N）到最寬（批1）排序輸出
@@ -1556,9 +1568,13 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
         print()
 
     # 停損單更新提醒（多批次從最緊到最寬排序，Firstrade 依序掛單）
-    stop_reminders = _get_stop_update_reminders(portfolio, current_prices, vol_map=vol_map)
+    stop_reminders = _get_stop_update_reminders(portfolio, current_prices, vol_map=vol_map,
+                                                vix=market_env.get("vix_level", 20.0))
     if stop_reminders:
         print("--- 📌 停損單需更新（Firstrade 依序掛，最緊批次先）---")
+        if stop_reminders[0]["vix_mult"] > 1:
+            print(f"  ⚠️ VIX {market_env.get('vix_level', 20.0):.1f}：停損距離展寬 ×{stop_reminders[0]['vix_mult']}"
+                  f"（與系統出場判斷一致），括號「平常」為未展寬價位")
         for r in stop_reminders:
             batch_str  = f" 第{r['tranche_n']}批" if r["tranche_n"] is not None else ""
             tight_mark = " 🔒收緊" if r.get("tightened") else ""
@@ -1567,8 +1583,9 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
             else:
                 reason = f"高點 ${r['high_price']:.2f} 追蹤{r['trailing_pct']:.0f}%{tight_mark}"
             shares_str = f"{r['shares']}股" if r["tranche_n"] is not None else ""
+            base_str   = f"，平常 ${r['base_stop']:.2f}" if r["vix_mult"] > 1 else ""
             print(f"  {r['symbol']:<6}{batch_str:<5}  {shares_str:<5}"
-                  f"→ 改掛 ${r['effective_stop']:>8.2f}  （{reason}）")
+                  f"→ 改掛 ${r['effective_stop']:>8.2f}  （{reason}{base_str}）")
         print()
 
     if new_adds or pyramid_adds or backup_adds:
@@ -1816,7 +1833,8 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
     wc_exit_actions = [a for a in exit_actions if a.get("source") == "winner_cycle"]
     add_actions    = [a for a in actions if a["action"] == "ADD" and not a.get("is_backup") and not a.get("wc_suppressed")]
     rotate_actions = [a for a in actions if a["action"] == "ROTATE"]
-    stop_reminders = _get_stop_update_reminders(portfolio, current_prices, vol_map=vol_map)
+    stop_reminders = _get_stop_update_reminders(portfolio, current_prices, vol_map=vol_map,
+                                                vix=market_env.get("vix_level", 20.0))
 
     has_todo = exit_actions or stop_reminders or add_actions or rotate_actions or wc_reentry_adds or value_exit_actions_r
     if has_todo:

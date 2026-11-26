@@ -55,5 +55,25 @@ class WinnerCyclePoolTests(unittest.TestCase):
         self.assertNotIn("winner_cycle_high", portfolio["positions"]["X"])
 
 
+class StopReminderVixTests(unittest.TestCase):
+    def test_reminder_price_matches_exit_check_under_vix_widening(self):
+        from premarket_main import _get_stop_update_reminders
+        portfolio = {"positions": {"X": _pos(stop_type="tight_3", entry_price=100.0, high=100.0)}}
+
+        calm = _get_stop_update_reminders(portfolio, {"X": 95.0}, vix=20.0)
+        self.assertEqual(calm, [])  # 平常：追蹤 ≤ 固定，不需更新
+
+        [r] = _get_stop_update_reminders(portfolio, {"X": 95.0}, vix=28.0)
+        self.assertAlmostEqual(r["base_stop"], 93.0)        # 固定 -7%
+        self.assertAlmostEqual(r["effective_stop"], 89.5)   # 展寬 ×1.5 → -10.5%
+
+        # 掛單價與系統出場判斷一致：價格在展寬停損上方不出場、下方才觸發
+        positions = {"X": _pos(stop_type="tight_3")}
+        exits, pending = check_all_exit_conditions(positions, {"X": 90.0}, {}, vix=28.0)
+        self.assertEqual((exits, pending), ({}, {}))
+        exits, pending = check_all_exit_conditions(positions, {"X": 89.0}, {}, vix=28.0)
+        self.assertIn("X", pending)
+
+
 if __name__ == "__main__":
     unittest.main()

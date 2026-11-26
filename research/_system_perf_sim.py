@@ -47,11 +47,12 @@ for fname in actions_files:
 for pos in port["positions"]:
     all_syms.add(pos)
 for t in port["transactions"]:
-    all_syms.add(t["symbol"])
+    if t.get("symbol"):
+        all_syms.add(t["symbol"])
 
 print(f"取得 {len(all_syms)} 檔最新報價...")
 raw = yf.download(list(all_syms), period="5d", auto_adjust=True, progress=False)
-prices_now = raw["Close"].iloc[-1]
+prices_now = raw["Close"].ffill().iloc[-1]
 
 def px_now(sym):
     v = prices_now.get(sym, np.nan)
