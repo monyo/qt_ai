@@ -21,12 +21,22 @@ HYPERSCALERS = ["MSFT", "GOOGL", "AMZN", "META", "ORCL"]
 COMPUTE_PROVIDERS = ["CRWV"]
 SUPPLIERS = ["NVDA"]
 
-# 直接 AI 曝險分類（硬體、雲端資本支出方、AI 應用）；VOO 等指數的間接曝險另計
-AI_RELATED = {
-    "MSFT", "GOOG", "GOOGL", "AMZN", "META", "ORCL", "CRWV", "NVDA", "AMD", "AVGO", "MU",
-    "SNDK", "WDC", "STX", "LITE", "MRVL", "TER", "AMAT", "LRCX", "KLAC", "DELL", "HPE",
-    "VRT", "CIEN", "GLW", "INTC", "APP", "PLTR", "SMCI", "ANET", "TSM", "COHR", "CRDO",
+# AI 分層：依「營收是否依賴 AI 資本支出」分類，而非「有沒有用 AI」
+#   A 賣鏟子：營收來自別人的 AI CapEx（晶片、記憶體、網通、伺服器、資料中心電力/機電）
+#   B 出錢蓋：自己承擔 AI CapEx 的雲端業者
+#   C AI 應用：營收不依賴 CapEx，但估值含 AI 溢價（AI 情緒退燒時被一起殺估值）
+# A+B 才是資本支出報酬風險的直接曝險；C 另計。VOO 等指數的間接曝險不計。
+_TIER_A = {
+    "NVDA", "AMD", "AVGO", "MU", "SNDK", "WDC", "STX", "LITE", "MRVL", "TER", "AMAT", "LRCX",
+    "KLAC", "DELL", "HPE", "SMCI", "ANET", "TSM", "COHR", "CRDO", "CIEN", "GLW", "INTC", "VRT",
+    "FLEX", "JBL", "CLS", "NRG", "VST", "CEG", "TLN", "FIX", "EME", "GNRC", "PWR", "ETN",
 }
+_TIER_B = {"MSFT", "GOOG", "GOOGL", "AMZN", "META", "ORCL", "CRWV"}
+_TIER_C = {"APP", "PLTR", "NOW", "CRM", "ADBE", "SNOW", "DDOG", "RDDT"}
+AI_TIERS = {**{s: "A" for s in _TIER_A}, **{s: "B" for s in _TIER_B}, **{s: "C" for s in _TIER_C}}
+AI_CAPEX_TIERS = {"A", "B"}
+AI_CAPEX_EXPOSURE_CAP = 40.0   # A+B 曝險超過此比例 → 價值池暫停推薦 A/B 標的
+AI_VALUE_MAX_PICKS = 2         # 平時價值池候選中 A/B 層最多幾檔
 
 DISCOUNT_RATE = 0.09     # 反向 DCF 折現率（假設，非市場觀測值）
 TERMINAL_GROWTH = 0.03
@@ -179,6 +189,21 @@ def fetch_macro():
     return out
 
 
+def pick_value_candidates(ranked, slots, max_ai_picks):
+    """依上檔排序取價值候選，A/B 層 AI 標的最多 max_ai_picks 檔，其餘由非 AI 遞補。"""
+    picked, ai_left = [], max_ai_picks
+    for cand in ranked:
+        tier = AI_TIERS.get(cand["symbol"])
+        if tier in AI_CAPEX_TIERS:
+            if ai_left <= 0:
+                continue
+            ai_left -= 1
+        picked.append({**cand, "ai_tier": tier})
+        if len(picked) >= slots:
+            break
+    return picked
+
+
 def portfolio_exposure(portfolio, prices):
     rows, total = [], portfolio.get("cash", 0)
     holdings = {**{s: p["shares"] for s, p in portfolio.get("positions", {}).items()},
@@ -186,11 +211,14 @@ def portfolio_exposure(portfolio, prices):
     for sym, shares in holdings.items():
         value = shares * prices.get(sym, 0)
         total += value
-        rows.append({"symbol": sym, "value": value, "ai": sym in AI_RELATED})
-    ai_value = sum(r["value"] for r in rows if r["ai"])
+        rows.append({"symbol": sym, "value": value, "tier": AI_TIERS.get(sym)})
+    capex_value = sum(r["value"] for r in rows if r["tier"] in AI_CAPEX_TIERS)
+    app_value = sum(r["value"] for r in rows if r["tier"] == "C")
     for r in rows:
         r["weight"] = r["value"] / total * 100 if total else 0
-    return {"total": total, "ai_value": ai_value, "ai_weight": ai_value / total * 100 if total else 0,
+    return {"total": total,
+            "capex_value": capex_value, "capex_weight": capex_value / total * 100 if total else 0,
+            "app_value": app_value, "app_weight": app_value / total * 100 if total else 0,
             "holdings": sorted(rows, key=lambda r: -r["value"])}
 
 

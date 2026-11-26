@@ -104,6 +104,7 @@ Quantitative stock scanning + position management system. Combines technical ana
 | `wave_scanner.py` | 波浪偵測：量縮量增突破掃描 |
 | `notifier.py` | Gmail SMTP 通知。發送 HTML 摘要（本文）+ 完整 PDF（附件）|
 | `deviation_tracker.py` | 偏離成本追蹤。比較系統建議 vs 實際執行，量化「沒買的 ADD」和「延遲進場」的機會成本 |
+| `ai_capex.py` | AI 資本支出報酬監控（`ai_capex_main.py` 每季；`--gpu-only` 每月）：雲端業者 CapEx/FCF/折舊、反向 DCF、FRED 總體、Hermes 研究終端需求/算力/單位經濟；AI 分層 A/B/C |
 | `value_pool.py` | 價值實驗池（v0.11.0）。與主動能池相反的因子：篩選基本面便宜、動能還沒起來的標的，真金白銀前瞻實驗（無法回測，見下方說明） |
 
 ### Key design details
@@ -185,6 +186,7 @@ Quantitative stock scanning + position management system. Combines technical ana
   - **動機**：主池是純動能（強者恆強），刻意不做「低估但動能未起」的選股。此為相反因子的真金白銀前瞻實驗，**不做歷史回測**——yfinance 基本面（PE/PEG/目標價）只有「現在」快照，無 point-in-time 歷史資料，回測等於用未來函數騙自己
   - **篩選**（`screen_value_candidates`）：完整掃描候選宇宙，動能只作結果標籤，不作價值池入池門檻；所有候選皆須通過 3Y alpha > -20%（排除結構性衰退）+ forward PE < 25 + PEG < 1.5 + 分析師目標價上檔 > 15% + 營收成長 ≥0，按上檔空間排序，最多同時 5 檔，不設總金額上限（逐檔決定）
   - **掃描範圍與成本控制**：動能排名先掃 S&P 500 全部（加白名單與持倉）；價值池對完整候選宇宙計算 3Y alpha，再對 alpha 合格宇宙抓基本面快照（7 天快取），不預先用動能排名截斷，避免漏掉動能尚未反應的低估標的
+  - **AI 分層配額**（`src/ai_capex.py` `AI_TIERS`）：A 賣鏟子（營收來自 AI CapEx）/ B 出錢蓋（雲端業者）/ C AI 應用（估值含 AI 溢價）。景氣高峰的 AI 硬體股 forward PE 偏低會佔滿價值池（週期股價值陷阱），故候選中 A/B 層最多 2 檔，其餘由非 AI 遞補；投組 A+B 曝險 > 40% 時 A/B 完全跳過
   - **基本面快取**：`get_fundamentals_batch()`（`src/data_loader.py`）存 `data/_fundamentals_cache.json`，7 天內不重抓
   - **四層出場**（`check_value_exits`，依序檢查、互斥）：硬停損 -20% → 停利（達目標價 90%）→ 基本面轉壞（目標價下修 >15%）→ 時間停損（6個月內 ±10% 盤整）
   - **畢業機制**（`check_value_graduation`）：動能轉強到符合主池雙 alpha 門檻（1Y>0 且 3Y>-30%）且排名進前 50 → 內部轉籍進主池 `positions`（標準批次），不經過 confirm、不是真實交易，同時記一筆 `exit_reason="graduated"` 到 log

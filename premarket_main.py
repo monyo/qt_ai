@@ -39,6 +39,8 @@ from src.value_pool import (
     check_value_exits, check_value_graduation,
 )
 from src.qualitative import collect_qualitative_candidates, generate_qualitative_data
+from src.ai_capex import (AI_CAPEX_EXPOSURE_CAP, AI_CAPEX_TIERS, AI_TIERS, AI_VALUE_MAX_PICKS,
+                          pick_value_candidates, portfolio_exposure)
 
 
 def get_spy_regime():
@@ -1095,6 +1097,8 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
     value_positions = portfolio.get("value_positions", {})
     value_actions = []
     value_graduated = []
+    value_current_prices = {}
+    value_ai_capped = None  # A+B 曝險超標時記錄比例，報告說明價值池已跳過 AI 標的
 
     # 獨立於動能策略的 S&P 500 基本面初篩，供質化分析補充候選使用；
     # 不用 3Y alpha、動能排名、RSI 或趨勢狀態作為篩選條件。
@@ -1189,10 +1193,18 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
         value_fundamentals = get_fundamentals_batch(alpha_ok_pool) if alpha_ok_pool else {}
         value_screen_prices = fetch_current_prices(alpha_ok_pool) if alpha_ok_pool else {}
 
-        value_candidates = screen_value_candidates(
+        # 景氣高峰的 AI 硬體股 forward PE 偏低，會佔滿價值池名額（週期股價值陷阱）：
+        # 平時 A/B 層最多 AI_VALUE_MAX_PICKS 檔；A+B 曝險超過上限時完全跳過，由非 AI 候選遞補。
+        exposure = portfolio_exposure(portfolio, {**current_prices, **value_current_prices})
+        ai_picks_allowed = AI_VALUE_MAX_PICKS
+        if exposure["capex_weight"] > AI_CAPEX_EXPOSURE_CAP:
+            ai_picks_allowed = 0
+            value_ai_capped = round(exposure["capex_weight"], 1)
+        ranked = screen_value_candidates(
             alpha_ok_pool, momentum_map, value_alpha_3y_map, value_fundamentals,
-            value_screen_prices, held_all, slots, excluded_symbols=main_pool_symbols,
+            value_screen_prices, held_all, len(alpha_ok_pool), excluded_symbols=main_pool_symbols,
         )
+        value_candidates = pick_value_candidates(ranked, slots, ai_picks_allowed)
         for cand in value_candidates:
             value_actions.append({
                 "action": "VALUE_ADD", "symbol": cand["symbol"],
@@ -1211,6 +1223,7 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
                 "shares_outstanding": value_fundamentals.get(cand["symbol"], {}).get("shares_outstanding"),
                 "alpha_3y": cand["alpha_3y"], "status": "pending",
                 "value_type": cand["value_type"], "momentum": cand["momentum"],
+                "ai_tier": cand["ai_tier"],
             })
 
     value_pool_snapshot = []
@@ -1711,11 +1724,16 @@ def run_premarket(scan_tw=False, send_email=True, skip_qualitative=False):
             print("  出場觸發:")
             for a in value_exit_actions_r:
                 print(f"    ⚠ {a['symbol']}  {a['reason']}  {a['detail']}")
+        if value_ai_capped is not None:
+            print(f"  ⚠ AI 資本支出曝險（A+B）{value_ai_capped:.0f}% > {AI_CAPEX_EXPOSURE_CAP:.0f}%：本次跳過 A/B 層 AI 標的，由非 AI 候選遞補")
+        elif value_add_actions_r:
+            print(f"  （A/B 層 AI 標的最多 {AI_VALUE_MAX_PICKS} 檔，其餘名額留給非 AI 候選）")
         if value_add_actions_r:
             print("  新候選（待質化分析）:")
             for a in value_add_actions_r:
                 print(f"    {a['symbol']}  forward PE {a.get('forward_pe')}  PEG {a.get('peg')}  "
-                      f"目標價 ${a.get('target_mean')}（上檔 +{a.get('upside_pct')}%）  [{a.get('sector')}]")
+                      f"目標價 ${a.get('target_mean')}（上檔 +{a.get('upside_pct')}%）  [{a.get('sector')}]"
+                      + (f"  AI-{a['ai_tier']}" if a.get("ai_tier") else ""))
         if VALUE_POOL_LOG_PATH.exists():
             try:
                 with open(VALUE_POOL_LOG_PATH) as f:

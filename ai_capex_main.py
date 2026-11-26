@@ -27,6 +27,7 @@ from src.notifier import GmailNotifier
 HISTORY_PATH = "data/ai_capex_history.json"
 _CONF = {"high": "高", "medium": "中", "low": "低"}
 _TREND = {"improving": "改善", "stable": "持平", "deteriorating": "轉差", "unknown": "不明"}
+_TIER_LABEL = {"A": "A 賣鏟子", "B": "B 出錢蓋", "C": "C AI 應用"}
 
 
 def _b(v):
@@ -70,9 +71,11 @@ def build_report(result):
 
     exp = result.get("exposure")
     if exp:
-        L.append(f"--- 投組 AI 直接曝險：{exp['ai_weight']:.0f}%（${exp['ai_value']:,.0f} / ${exp['total']:,.0f}）---")
+        L.append(f"--- 投組 AI 資本支出曝險（A+B）：{exp['capex_weight']:.0f}%"
+                 f"（${exp['capex_value']:,.0f} / ${exp['total']:,.0f}）  AI 應用（C）：{exp['app_weight']:.0f}% ---")
         for h in exp["holdings"]:
-            L.append(f"  {h['symbol']:<6} {h['weight']:5.1f}%  {'AI' if h['ai'] else ''}")
+            L.append(f"  {h['symbol']:<6} {h['weight']:5.1f}%  {_TIER_LABEL.get(h['tier'], '')}")
+        L.append("  A 賣鏟子（營收來自 AI CapEx）／B 出錢蓋（自擔 CapEx）／C AI 應用（估值含 AI 溢價）")
         L.append("  （VOO 等指數內含的大型科技股屬間接曝險，未計入）")
         L.append("")
 

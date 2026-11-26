@@ -1,7 +1,8 @@
 import unittest
 from datetime import date
 
-from src.ai_capex import _contiguous, _validate_research, evaluate_signals, reverse_dcf
+from src.ai_capex import (_contiguous, _validate_research, evaluate_signals, pick_value_candidates,
+                          portfolio_exposure, reverse_dcf)
 
 
 class ReverseDcfTests(unittest.TestCase):
@@ -48,6 +49,21 @@ class SignalTests(unittest.TestCase):
         research = {"compute": {"gpu_price_change_qoq_pct": -20}}
         _, level = evaluate_signals(agg, [], research)
         self.assertTrue(level.startswith("🔴"))
+
+
+class AiTierTests(unittest.TestCase):
+    def test_value_picks_cap_ai_and_backfill_with_non_ai(self):
+        ranked = [{"symbol": s} for s in ("MU", "WDC", "NVDA", "STX", "DASH", "EXPE", "DVA")]
+        picks = [c["symbol"] for c in pick_value_candidates(ranked, 4, 2)]
+        self.assertEqual(picks, ["MU", "WDC", "DASH", "EXPE"])
+        self.assertEqual([c["symbol"] for c in pick_value_candidates(ranked, 2, 0)], ["DASH", "EXPE"])
+
+    def test_exposure_counts_capex_tiers_separately_from_ai_apps(self):
+        portfolio = {"cash": 0, "positions": {"GOOG": {"shares": 1}, "VOO": {"shares": 1}},
+                     "value_positions": {"APP": {"shares": 1}}}
+        exp = portfolio_exposure(portfolio, {"GOOG": 30, "VOO": 50, "APP": 20})
+        self.assertAlmostEqual(exp["capex_weight"], 30)
+        self.assertAlmostEqual(exp["app_weight"], 20)
 
 
 if __name__ == "__main__":
